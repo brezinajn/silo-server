@@ -668,7 +668,7 @@ func registerQuickConnectRoutes(r chi.Router, deps Dependencies, authHandler *Au
 	if _, ok := deps.LoginResolver.(quickConnectLogin); ok {
 		service = deps.DeviceLogin
 	}
-	handler := NewQuickConnectHandler(service)
+	handler := NewQuickConnectHandler(service, deps.CurrentConfig)
 	limited := func(bucket string, h http.HandlerFunc) http.Handler {
 		return compatAuthEndpointRateLimit(deps.RateLimit, bucket)(h)
 	}

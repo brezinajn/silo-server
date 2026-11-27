@@ -134,11 +134,39 @@ func TestQuickConnectInitiateReadsAuthorizationHeader(t *testing.T) {
 			t.Fatalf("%s started with %+v", method, service.started)
 		}
 		got := decodeQuickConnectResult(t, rec)
-		want := quickConnectResult{Secret: "SECRET", Code: "482177", DeviceID: "dev-1", DeviceName: "Living room",
+		want := quickConnectResult{Secret: "SECRET", Code: "482177", AuthenticationURL: "http://example.com/activate?code=482177", DeviceID: "dev-1", DeviceName: "Living room",
 			AppName: "Jellyfin Web", AppVersion: "10.11.6", DateAdded: "2026-10-12T01:02:03.0000000Z"}
 		if got != want {
 			t.Fatalf("%s Initiate = %+v, want %+v", method, got, want)
 		}
+	}
+}
+
+func TestQuickConnectInitiateWithConfiguredPublicURL(t *testing.T) {
+	cfg, err := config.LoadFromDB(map[string]string{
+		"server.public_url": "https://silo.example.test",
+	})
+	if err != nil {
+		t.Fatalf("LoadFromDB: %v", err)
+	}
+	service := &fakeQuickConnect{}
+	store := NewSessionStore(time.Hour, time.Now)
+	deps := Dependencies{
+		Config:       cfg,
+		SessionStore: store,
+		DeviceLogin:  service,
+		LoginResolver: NewLoginResolver(nil, nil, store, func() string { return "compat-token" }, nil).
+			WithQuickConnect(service),
+	}
+	router := NewRouter(deps)
+	rec := serveQuickConnect(router, http.MethodPost, "/QuickConnect/Initiate", "", map[string]string{"X-Emby-Authorization": quickConnectAuthHeader})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Initiate = %d %s", rec.Code, rec.Body.String())
+	}
+	got := decodeQuickConnectResult(t, rec)
+	const wantAuthURL = "https://silo.example.test/activate?code=482177"
+	if got.AuthenticationURL != wantAuthURL {
+		t.Fatalf("AuthenticationURL = %q, want %q", got.AuthenticationURL, wantAuthURL)
 	}
 }
 

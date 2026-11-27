@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Silo-Server/silo-server/internal/auth"
 	"github.com/Silo-Server/silo-server/internal/clientip"
+	"github.com/Silo-Server/silo-server/internal/config"
 	"github.com/Silo-Server/silo-server/internal/ratelimit"
 )
 
@@ -34,14 +36,15 @@ type QuickConnectService interface {
 
 // quickConnectResult is Jellyfin's QuickConnectResult.
 type quickConnectResult struct {
-	Authenticated bool   `json:"Authenticated"`
-	Secret        string `json:"Secret"`
-	Code          string `json:"Code"`
-	DeviceID      string `json:"DeviceId"`
-	DeviceName    string `json:"DeviceName"`
-	AppName       string `json:"AppName"`
-	AppVersion    string `json:"AppVersion"`
-	DateAdded     string `json:"DateAdded"`
+	Authenticated     bool   `json:"Authenticated"`
+	Secret            string `json:"Secret"`
+	Code              string `json:"Code"`
+	AuthenticationURL string `json:"AuthenticationUrl,omitempty"`
+	DeviceID          string `json:"DeviceId"`
+	DeviceName        string `json:"DeviceName"`
+	AppName           string `json:"AppName"`
+	AppVersion        string `json:"AppVersion"`
+	DateAdded         string `json:"DateAdded"`
 }
 
 // QuickConnectHandler serves the /QuickConnect routes.
@@ -49,12 +52,27 @@ type QuickConnectHandler struct {
 	// service is nil when device sign-in is not wired; Quick Connect then
 	// reports itself disabled, as on a Jellyfin server that turned it off.
 	service QuickConnectService
+	cfg     func() *config.Config
 }
 
 // NewQuickConnectHandler creates a Quick Connect handler. A nil service
 // disables Quick Connect.
-func NewQuickConnectHandler(service QuickConnectService) *QuickConnectHandler {
-	return &QuickConnectHandler{service: service}
+func NewQuickConnectHandler(service QuickConnectService, cfg func() *config.Config) *QuickConnectHandler {
+	return &QuickConnectHandler{service: service, cfg: cfg}
+}
+
+func (h *QuickConnectHandler) publicBaseURL(r *http.Request) string {
+	if h.cfg != nil {
+		if cfg := h.cfg(); cfg != nil {
+			if publicURL := strings.TrimRight(strings.TrimSpace(cfg.Server.PublicURL), "/"); publicURL != "" {
+				return publicURL
+			}
+		}
+	}
+	if r == nil {
+		return ""
+	}
+	return clientip.RequestOrigin(r)
 }
 
 const quickConnectDisabledMessage = "Quick connect is disabled"
@@ -86,14 +104,19 @@ func (h *QuickConnectHandler) HandleInitiate(w http.ResponseWriter, r *http.Requ
 	// The answer carries the secret that collects the session; GET included,
 	// no cache may keep it.
 	w.Header().Set("Cache-Control", "no-store")
+	var authURL string
+	if baseURL := h.publicBaseURL(r); baseURL != "" {
+		authURL = baseURL + "/activate?code=" + url.QueryEscape(start.Code)
+	}
 	writeJSON(w, http.StatusOK, quickConnectResult{
-		Secret:     start.Secret,
-		Code:       start.Code,
-		DeviceID:   authorizationValue(r, "DeviceId"),
-		DeviceName: start.DeviceName,
-		AppName:    start.AppName,
-		AppVersion: authorizationValue(r, "Version"),
-		DateAdded:  jellyfinDate(start.CreatedAt),
+		Secret:            start.Secret,
+		Code:              start.Code,
+		AuthenticationURL: authURL,
+		DeviceID:          authorizationValue(r, "DeviceId"),
+		DeviceName:        start.DeviceName,
+		AppName:           start.AppName,
+		AppVersion:        authorizationValue(r, "Version"),
+		DateAdded:         jellyfinDate(start.CreatedAt),
 	})
 }
 

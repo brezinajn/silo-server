@@ -30,15 +30,18 @@ import (
 const (
 	DefaultWebSourceURL = "https://github.com/jellyfin/jellyfin-web.git"
 
-	webMetadataFile          = "SILO-JELLYFIN-WEB.json"
-	webSourceFile            = "SILO-JELLYFIN-WEB-SOURCE.txt"
-	webInstallLock           = ".installing"
-	webLastError             = ".last-error"
-	webTempMarker            = ".silo-jellyfin-web-temp"
-	webSeekReanchorPatch     = "silo-seek-reanchor-v1"
-	webPlaybackManagerSource = "src/components/playback/playbackmanager.js"
-	webHTMLVideoPlayerSource = "src/plugins/htmlVideoPlayer/plugin.js"
-	webNPMExecutable         = "npm"
+	webMetadataFile                   = "SILO-JELLYFIN-WEB.json"
+	webSourceFile                     = "SILO-JELLYFIN-WEB-SOURCE.txt"
+	webInstallLock                    = ".installing"
+	webLastError                      = ".last-error"
+	webTempMarker                     = ".silo-jellyfin-web-temp"
+	webSeekReanchorPatch              = "silo-seek-reanchor-v1"
+	webQuickConnectAuthorizeLinkPatch = "silo-quickconnect-authorize-link-v1"
+	webPlaybackManagerSource          = "src/components/playback/playbackmanager.js"
+	webHTMLVideoPlayerSource          = "src/plugins/htmlVideoPlayer/plugin.js"
+	webLoginControllerSourceModern    = "src/apps/legacy/controllers/session/login/index.js"
+	webLoginControllerSourceLegacy    = "src/controllers/session/login/index.js"
+	webNPMExecutable                  = "npm"
 
 	webMalformedLockGrace = 2 * time.Minute
 	webOperationStaleAge  = 90 * time.Minute
@@ -643,7 +646,7 @@ func installWebComponentLocked(ctx context.Context, opts WebComponentInstallOpti
 		BuildCommand: npm.display("ci") + " && " + npm.display("run", "build:production"),
 		InstalledAt:  now().UTC().Format(time.RFC3339),
 		Modified:     true,
-		Patches:      []string{webSeekReanchorPatch},
+		Patches:      []string{webSeekReanchorPatch, webQuickConnectAuthorizeLinkPatch},
 		License:      "GPL-2.0",
 	}
 	if err := writeWebMetadata(stagedDir, metadata); err != nil {
@@ -1697,18 +1700,26 @@ func writeWebMetadata(dir string, metadata WebComponentMetadata) error {
 // unique anchors fail closed on incompatible revisions rather than installing a
 // bundle that advertises the extension without implementing the seek decision.
 func patchManagedWebSources(root string) error {
-	patches := []struct{ path, before, after string }{
+	loginSource := webLoginControllerSourceModern
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(loginSource))); err != nil {
+		loginSource = webLoginControllerSourceLegacy
+	}
+
+	patches := []struct{ patchName, path, before, after string }{
 		{
+			webSeekReanchorPatch,
 			webPlaybackManagerSource,
 			"    const query = {\n        UserId: apiClient.getCurrentUserId(),\n        StartTimeTicks: options.startPosition || 0\n    };",
 			"    const query = {\n        SiloSeekReanchor: true,\n        UserId: apiClient.getCurrentUserId(),\n        StartTimeTicks: options.startPosition || 0\n    };",
 		},
 		{
+			webSeekReanchorPatch,
 			webPlaybackManagerSource,
 			"        function changeStream(player, ticks, params) {\n            if (canPlayerSeek(player) && params == null) {",
 			"        function changeStream(player, ticks, params) {\n            if (canPlayerSeek(player) && params == null\n                && (!self.currentMediaSource(player)?.SiloSeekReanchor\n                    || (ticks >= (getPlayerData(player).streamInfo.playerStartPositionTicks || 0)\n                        && typeof player.canSeekTo === 'function' && player.canSeekTo(ticks / 10000)))) {",
 		},
 		{
+			webSeekReanchorPatch,
 			webHTMLVideoPlayerSource,
 			"    seekable() {\n        const mediaElement = this.#mediaElement;",
 			`    canSeekTo(milliseconds) {
@@ -1728,6 +1739,49 @@ func patchManagedWebSources(root string) error {
     seekable() {
         const mediaElement = this.#mediaElement;`,
 		},
+		{
+			webQuickConnectAuthorizeLinkPatch,
+			loginSource,
+			`        baseAlert({
+            dialogOptions: {
+                id: 'quickConnectAlert'
+            },
+            title: globalize.translate('QuickConnect'),
+            text: globalize.translate('QuickConnectAuthorizeCode', json.Code)
+        });`,
+			`        const authUrl = json.AuthenticationUrl || (window.location.origin + '/activate?code=' + encodeURIComponent(json.Code));
+        const onQuickConnectClick = function(e) {
+            const link = e.target && e.target.closest && e.target.closest('#quickConnectAlert a');
+            if (link) {
+                e.preventDefault();
+                window.open(link.href, '_blank', 'noopener,noreferrer');
+            }
+        };
+        document.addEventListener('click', onQuickConnectClick);
+        const updateLinkTarget = function() {
+            const link = document.querySelector('#quickConnectAlert a');
+            if (link) {
+                link.setAttribute('target', '_blank');
+                link.setAttribute('rel', 'noopener noreferrer');
+            }
+        };
+        setTimeout(updateLinkTarget, 0);
+        setTimeout(updateLinkTarget, 100);
+        const alertPromise = baseAlert({
+            dialogOptions: {
+                id: 'quickConnectAlert'
+            },
+            title: globalize.translate('QuickConnect'),
+            html: '<div class="quickConnectCodePrompt">' + globalize.translate('QuickConnectAuthorizeCode', json.Code) + '</div><div style="margin-top: 1.25em; text-align: center;"><a href="' + authUrl + '" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline; font-weight: 500;">Authorize in Silo</a></div>'
+        });
+        if (alertPromise && typeof alertPromise.then === 'function') {
+            alertPromise.then(function() {
+                document.removeEventListener('click', onQuickConnectClick);
+            }).catch(function() {
+                document.removeEventListener('click', onQuickConnectClick);
+            });
+        }`,
+		},
 	}
 	// Validate every replacement before touching either source file.
 	updated := map[string]string{}
@@ -1737,12 +1791,12 @@ func patchManagedWebSources(root string) error {
 		if !loaded {
 			data, err := os.ReadFile(path)
 			if err != nil {
-				return fmt.Errorf("apply Jellyfin Web %s to %s: %w", webSeekReanchorPatch, patch.path, err)
+				return fmt.Errorf("apply Jellyfin Web %s to %s: %w", patch.patchName, patch.path, err)
 			}
 			source = string(data)
 		}
 		if strings.Count(source, patch.before) != 1 {
-			return fmt.Errorf("apply Jellyfin Web %s: incompatible upstream source %s (expected one matching anchor)", webSeekReanchorPatch, patch.path)
+			return fmt.Errorf("apply Jellyfin Web %s: incompatible upstream source %s (expected one matching anchor)", patch.patchName, patch.path)
 		}
 		updated[path] = strings.Replace(source, patch.before, patch.after, 1)
 	}

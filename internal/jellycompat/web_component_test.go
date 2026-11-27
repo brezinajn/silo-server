@@ -15,8 +15,13 @@ import (
 
 func seedWebSeekSources(t *testing.T, root string) {
 	t.Helper()
-	for fixture, path := range map[string]string{"playbackmanager.js": webPlaybackManagerSource, "htmlvideo.js": webHTMLVideoPlayerSource} {
-		data, err := os.ReadFile(filepath.Join("testdata", "web-seek-reanchor", fixture))
+	fixtures := map[string]string{
+		filepath.Join("testdata", "web-seek-reanchor", "playbackmanager.js"): webPlaybackManagerSource,
+		filepath.Join("testdata", "web-seek-reanchor", "htmlvideo.js"):       webHTMLVideoPlayerSource,
+		filepath.Join("testdata", "web-quickconnect", "login.js"):            webLoginControllerSourceModern,
+	}
+	for fixture, path := range fixtures {
+		data, err := os.ReadFile(fixture)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,6 +48,10 @@ func TestManagedWebSeekPatchBehavior(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), node, "testdata/web-seek-reanchor/behavior.cjs", filepath.Join(root, webPlaybackManagerSource), filepath.Join(root, webHTMLVideoPlayerSource))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("patched upstream behavior: %v\n%s", err, out)
+	}
+	patchedLogin, err := os.ReadFile(filepath.Join(root, webLoginControllerSourceModern))
+	if err != nil || !strings.Contains(string(patchedLogin), "Authorize in Silo") {
+		t.Fatalf("patched login controller missing Authorize in Silo: %v", err)
 	}
 }
 
