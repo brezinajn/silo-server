@@ -96,6 +96,7 @@ const ItemDetail = lazy(importItemDetail);
 const EbookReader = lazy(() => import("@/pages/EbookReader"));
 const PersonDetail = lazy(importPersonDetail);
 const BoxSetPage = lazy(() => import("@/pages/BoxSetPage"));
+const Activity = lazy(() => import("@/pages/Activity"));
 const Collections = lazy(importCollections);
 const CollectionEditorPage = lazy(() => import("@/pages/CollectionEditorPage"));
 const Notifications = lazy(() => import("@/pages/Notifications"));
@@ -725,6 +726,7 @@ function AppRoutes() {
                             path="/history"
                             element={<LegacyPersonalCatalogRedirect source="history" />}
                           />
+                          <Route path="/activity" element={<Activity />} />
                           <Route path="/collections" element={<Collections />} />
                           <Route element={<CollectionEditorPage scope="personal" />}>
                             <Route path="/collections/new" />

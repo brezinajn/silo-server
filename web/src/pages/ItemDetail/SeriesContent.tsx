@@ -35,6 +35,7 @@ import ExtrasSection from "./components/ExtrasSection";
 import ScoreRow from "./components/ScoreRow";
 import HeroCrewLine from "./components/HeroCrewLine";
 import MediaUserActionBar from "./components/MediaUserActionBar";
+import { WatchHistoryTable } from "@/components/WatchHistoryTable";
 import { SeasonCarouselSkeleton, RecommendationGridSkeleton } from "./components/SectionSkeletons";
 import { getSeasonDisplayTitle, resolveSeriesPrimaryAction } from "./itemDetailLayout";
 import { canCurateMetadata as canCurateMetadataForUser } from "@/lib/permissions";
@@ -332,6 +333,13 @@ export default function SeriesContent({
         </>
       }
     >
+      <WatchHistoryTable
+        contentId={item.content_id}
+        tmdbId={item.tmdb_id}
+        mediaType="series"
+        title={item.title}
+      />
+
       {/* Local extras play in Silo, so they lead; YouTube videos follow. */}
       {item.extras && item.extras.length > 0 && <ExtrasSection extras={item.extras} />}
 

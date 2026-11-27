@@ -36,6 +36,7 @@ import WatchedActionBar from "./components/WatchedActionBar";
 import DetailBreadcrumb from "./components/DetailBreadcrumb";
 import MediaInfoDialog from "./components/MediaInfoDialog";
 import SubtitleSearchDialog from "./components/SubtitleSearchDialog";
+import { WatchHistoryTable } from "@/components/WatchHistoryTable";
 import {
   selectDefaultPlaybackVariantVersion,
   selectedDownloadVersions,
@@ -469,6 +470,8 @@ export default function EpisodeContent({
       </div>
 
       <div className="page-shell detail-supporting-content space-y-12 py-10 sm:space-y-14">
+        <WatchHistoryTable contentId={item.content_id} mediaType="episode" />
+
         {canCurateMetadata && (
           <MediaLocations
             title={t("web.detail.sections.mediaLocations")}

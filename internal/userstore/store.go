@@ -163,6 +163,11 @@ type UserStore interface {
 	// row, and equal timestamps are ordered by the unique row id, which the
 	// offset form cannot promise.
 	ListHistoryPage(ctx context.Context, profileID string, after *HistoryKey, limit int) ([]WatchHistoryEntry, error)
+	// GetTitleWatchHistory returns all play sessions for a specific title (movie or series)
+	// for the specified profile, matching either its content ID, external TMDB ID, or title.
+	GetTitleWatchHistory(ctx context.Context, profileID string, mediaType string, tmdbID int, contentID string, title string) ([]WatchHistoryEntry, error)
+	// ListActivityHistory returns the profile's chronological playback activity feed with full metadata.
+	ListActivityHistory(ctx context.Context, profileID string, after *HistoryKey, limit int) ([]WatchHistoryEntry, error)
 	// LatestHistoryIDs returns the newest visible watch ID for each bounded
 	// display group, using the same timestamp/id ordering as ListHistoryPage.
 	LatestHistoryIDs(ctx context.Context, profileID string, groups map[string][]string) (map[string]string, error)

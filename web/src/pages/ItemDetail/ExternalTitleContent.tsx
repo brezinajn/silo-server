@@ -23,6 +23,7 @@ import MetadataBadges from "./components/MetadataBadges";
 import RequestActionBar from "./components/RequestActionBar";
 import ScoreRow from "./components/ScoreRow";
 import { SeasonRail } from "./SeasonCarousel";
+import { WatchHistoryTable } from "@/components/WatchHistoryTable";
 import { useT } from "@/i18n";
 
 interface ExternalTitleContentProps {
@@ -82,6 +83,12 @@ export default function ExternalTitleContent({ item, libraryHref }: ExternalTitl
         />
       }
     >
+      <WatchHistoryTable
+        tmdbId={item.tmdb_id}
+        mediaType={isSeries ? "series" : "movie"}
+        title={item.title}
+      />
+
       {isSeries && (item.seasons?.length ?? 0) > 0 && <TitleSeasons seasons={item.seasons!} />}
 
       {cast.length > 0 && (

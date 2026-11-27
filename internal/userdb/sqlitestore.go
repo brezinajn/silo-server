@@ -214,6 +214,14 @@ func (s *SQLiteUserStore) ListHistoryPage(_ context.Context, profileID string, a
 	return ListHistoryPage(s.db, profileID, after, limit)
 }
 
+func (s *SQLiteUserStore) GetTitleWatchHistory(_ context.Context, _ string, _ string, _ int, _ string, _ string) ([]userstore.WatchHistoryEntry, error) {
+	return nil, nil
+}
+
+func (s *SQLiteUserStore) ListActivityHistory(_ context.Context, profileID string, after *userstore.HistoryKey, limit int) ([]userstore.WatchHistoryEntry, error) {
+	return ListHistoryPage(s.db, profileID, after, limit)
+}
+
 func (s *SQLiteUserStore) ListCompletedHistory(_ context.Context, query userstore.CompletedHistoryQuery) ([]userstore.WatchHistoryEntry, error) {
 	return ListCompletedHistory(s.db, query)
 }

@@ -703,7 +703,9 @@ func (c *PlexClient) forEachUserHistoryPage(ctx context.Context, baseURL, token,
 			return fmt.Errorf("fetching Plex user history (account %s): %w", accountID, err)
 		}
 		query := url.Values{}
-		query.Set("accountID", accountID)
+		if accountID != "" {
+			query.Set("accountID", accountID)
+		}
 		query.Set("sort", "viewedAt:desc")
 		query.Set("includeGuids", "1")
 		query.Set("X-Plex-Container-Start", strconv.Itoa(offset))

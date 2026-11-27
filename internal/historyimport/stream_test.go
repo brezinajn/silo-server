@@ -53,6 +53,8 @@ func (s syntheticSource) plexHandler(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[%s]}}`, strings.Join(items, ","))
 	case q.Get("inProgress") == "1":
 		_, _ = io.WriteString(w, `{"MediaContainer":{"totalSize":0,"Metadata":[]}}`)
+	case strings.HasPrefix(r.URL.Path, "/status/sessions/history"):
+		_, _ = io.WriteString(w, `{"MediaContainer":{"totalSize":0,"Metadata":[]}}`)
 	default:
 		offset, _ := strconv.Atoi(q.Get("X-Plex-Container-Start"))
 		size, _ := strconv.Atoi(q.Get("X-Plex-Container-Size"))

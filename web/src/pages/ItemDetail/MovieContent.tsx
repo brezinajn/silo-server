@@ -35,6 +35,7 @@ import HeroCrewLine from "./components/HeroCrewLine";
 import MediaUserActionBar from "./components/MediaUserActionBar";
 import MediaInfoDialog from "./components/MediaInfoDialog";
 import SubtitleSearchDialog from "./components/SubtitleSearchDialog";
+import { WatchHistoryTable } from "@/components/WatchHistoryTable";
 import {
   selectDefaultPlaybackVariantVersion,
   selectedDownloadVersions,
@@ -421,6 +422,13 @@ export default function MovieContent({
       {item.extras && item.extras.length > 0 && <ExtrasSection extras={item.extras} />}
 
       {item.videos && item.videos.length > 0 && <TrailersSection videos={item.videos} />}
+
+      <WatchHistoryTable
+        contentId={item.content_id}
+        tmdbId={item.tmdb_id}
+        mediaType="movie"
+        title={item.title}
+      />
 
       <MovieBoxSetRow contentId={item.content_id} libraryId={libraryId} />
 

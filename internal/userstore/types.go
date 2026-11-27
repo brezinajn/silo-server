@@ -251,9 +251,18 @@ type WatchHistoryEntry struct {
 	// WatchedAt.
 	WatchedAtTime   time.Time
 	DurationSeconds float64
+	PlayedSeconds   *float64
 	Completed       bool
 	Source          WatchHistorySource
 	Identity        WatchIdentity
+	Title           string
+	SeriesTitle     string
+	SeasonNumber    *int
+	EpisodeNumber   *int
+	Year            *int
+	ClientName      string
+	DevicePlatform  string
+	PlayMethod      string
 }
 
 // CompletedHistoryKey is the keyset position ListCompletedHistory resumes

@@ -607,6 +607,7 @@ func registerAll(reg *Registry) {
 	registerNotInterested(reg)
 	registerTitleAllowances(reg)
 	registerHistory(reg)
+	registerActivity(reg)
 	registerDeviceSettings(reg)
 	registerLibraries(reg)
 	registerLibraryMonitoring(reg)

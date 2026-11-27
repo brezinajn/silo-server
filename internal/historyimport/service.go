@@ -649,6 +649,14 @@ func (a *runApplier) applyRecord(ctx context.Context, record Record, match *Matc
 		if !record.RepeatOfWatch {
 			a.recordUnmatched(record, reason)
 		}
+		if record.Played {
+			created, err := s.applyUnhostedWatch(ctx, run.UserID, run.ProfileID, record)
+			if err != nil {
+				addRunWarning(summary, err.Error())
+			} else if created {
+				summary.HistoryCreated++
+			}
+		}
 		return
 	}
 	if !record.RepeatOfWatch {
@@ -741,6 +749,101 @@ func (s *Service) applyImportedWatch(ctx context.Context, userID int, profileID,
 		return outcome, err
 	}
 	return outcome, dismissImportedResume(ctx, store, profileID, itemID, importedPosition(record), importedAt)
+}
+
+// applyUnhostedWatch records history for a played item that is not present in Silo's catalog.
+// This allows watch history to be preserved and viewed on request/discover pages even if
+// the title was deleted or never scanned.
+func (s *Service) applyUnhostedWatch(ctx context.Context, userID int, profileID string, record Record) (bool, error) {
+	store, err := s.stores.ForUser(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+
+	playedAt := time.Now().UTC()
+	if record.LastPlayedAt != nil && !record.LastPlayedAt.IsZero() {
+		playedAt = *record.LastPlayedAt
+	} else if !record.UpdatedAt.IsZero() {
+		playedAt = record.UpdatedAt
+	}
+
+	tmdbInt, _ := strconv.Atoi(record.TMDBID)
+	tvdbInt, _ := strconv.Atoi(record.TVDBID)
+	seriesTMDBInt, _ := strconv.Atoi(record.SeriesTMDBID)
+	seriesTVDBInt, _ := strconv.Atoi(record.SeriesTVDBID)
+
+	// Build synthetic media item ID if unhosted
+	itemID := fmt.Sprintf("unhosted:import:%s:%d", record.Kind, record.Year)
+	if tmdbInt > 0 {
+		itemID = fmt.Sprintf("unhosted:tmdb:%s:%d", record.Kind, tmdbInt)
+	} else if seriesTMDBInt > 0 && record.Kind == KindEpisode {
+		itemID = fmt.Sprintf("unhosted:tmdb:series:%d:%d:%d", seriesTMDBInt, record.SeasonNumber, record.EpisodeNumber)
+	} else if record.IMDbID != "" {
+		itemID = fmt.Sprintf("unhosted:imdb:%s", record.IMDbID)
+	}
+
+	var seasonPtr, epPtr, yearPtr *int
+	if record.SeasonNumber > 0 {
+		seasonPtr = &record.SeasonNumber
+	}
+	if record.EpisodeNumber > 0 {
+		epPtr = &record.EpisodeNumber
+	}
+	if record.Year > 0 {
+		yearPtr = &record.Year
+	}
+
+	providerIDs := make(map[string]string)
+	if tmdbInt > 0 {
+		providerIDs["tmdb"] = strconv.Itoa(tmdbInt)
+	}
+	if record.IMDbID != "" {
+		providerIDs["imdb"] = record.IMDbID
+	}
+	if tvdbInt > 0 {
+		providerIDs["tvdb"] = strconv.Itoa(tvdbInt)
+	}
+
+	seriesProviderIDs := make(map[string]string)
+	if seriesTMDBInt > 0 {
+		seriesProviderIDs["tmdb"] = strconv.Itoa(seriesTMDBInt)
+	}
+	if record.SeriesIMDbID != "" {
+		seriesProviderIDs["imdb"] = record.SeriesIMDbID
+	}
+	if seriesTVDBInt > 0 {
+		seriesProviderIDs["tvdb"] = strconv.Itoa(seriesTVDBInt)
+	}
+
+	identity := userstore.WatchIdentity{
+		StableType:        record.Kind,
+		ProviderIDs:       providerIDs,
+		SeriesProviderIDs: seriesProviderIDs,
+		Season:            seasonPtr,
+		Episode:           epPtr,
+	}
+
+	entry := userstore.WatchHistoryEntry{
+		ProfileID:       profileID,
+		MediaItemID:     itemID,
+		WatchedAt:       playedAt.UTC().Format(time.RFC3339),
+		WatchedAtTime:   playedAt.UTC(),
+		DurationSeconds: record.DurationSeconds,
+		PlayedSeconds:   record.PlayedSeconds,
+		Completed:       record.Played,
+		Source:          userstore.WatchHistorySourceImport,
+		Identity:        identity,
+		Title:           recordTitle(record),
+		SeriesTitle:     record.SeriesTitle,
+		SeasonNumber:    seasonPtr,
+		EpisodeNumber:   epPtr,
+		Year:            yearPtr,
+		ClientName:      record.ClientName,
+		DevicePlatform:  record.DevicePlatform,
+		PlayMethod:      record.PlayMethod,
+	}
+
+	return store.AddHistoryIfMissing(ctx, entry)
 }
 
 // undatedImportTime dates progress from a record the source gave no play time

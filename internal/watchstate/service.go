@@ -686,6 +686,41 @@ func (s *Service) applyStableIdentity(ctx context.Context, entry *userstore.Watc
 		return
 	}
 	entry.Identity = s.identity.ResolveHistoryIdentity(ctx, entry.MediaItemID)
+	if entry.SeasonNumber == nil && entry.Identity.Season != nil {
+		entry.SeasonNumber = entry.Identity.Season
+	}
+	if entry.EpisodeNumber == nil && entry.Identity.Episode != nil {
+		entry.EpisodeNumber = entry.Identity.Episode
+	}
+	if s.identity.items != nil && entry.Title == "" {
+		if item, err := s.identity.items.GetByID(ctx, entry.MediaItemID); err == nil && item != nil {
+			entry.Title = item.Title
+			if entry.Year == nil && item.Year > 0 {
+				year := item.Year
+				entry.Year = &year
+			}
+		}
+	}
+	if s.identity.episodes != nil && (entry.Title == "" || entry.EpisodeNumber == nil) {
+		if ep, err := s.identity.episodes.GetByID(ctx, entry.MediaItemID); err == nil && ep != nil {
+			if entry.Title == "" {
+				entry.Title = ep.Title
+			}
+			seasonNum := ep.SeasonNumber
+			episodeNum := ep.EpisodeNumber
+			entry.SeasonNumber = &seasonNum
+			entry.EpisodeNumber = &episodeNum
+			if s.identity.items != nil && entry.SeriesTitle == "" {
+				if series, err := s.identity.items.GetByID(ctx, ep.SeriesID); err == nil && series != nil {
+					entry.SeriesTitle = series.Title
+					if entry.Year == nil && series.Year > 0 {
+						year := series.Year
+						entry.Year = &year
+					}
+				}
+			}
+		}
+	}
 }
 
 func formatWatchedAt(watchedAt time.Time) string {

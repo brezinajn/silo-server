@@ -58,6 +58,59 @@ func scanWatchHistoryEntry(scanner interface {
 	return &entry, nil
 }
 
+func scanActivityHistoryEntry(scanner interface {
+	Scan(dest ...any) error
+}) (*userstore.WatchHistoryEntry, error) {
+	var entry userstore.WatchHistoryEntry
+	var watchedAt time.Time
+	var identityJSON string
+	var title, seriesTitle, clientName, devicePlatform, playMethod *string
+	var seasonNum, episodeNum, year *int
+	var playedSeconds *float64
+
+	err := scanner.Scan(
+		&entry.ID, &entry.ProfileID, &entry.MediaItemID,
+		&watchedAt, &entry.DurationSeconds, &entry.Completed, &entry.Source,
+		&identityJSON,
+		&title, &seriesTitle, &seasonNum, &episodeNum, &year,
+		&clientName, &devicePlatform, &playedSeconds, &playMethod,
+	)
+	if err != nil {
+		return nil, err
+	}
+	entry.WatchedAt = timeToString(watchedAt)
+	entry.WatchedAtTime = watchedAt.UTC()
+	if identityJSON != "" && identityJSON != "{}" {
+		_ = json.Unmarshal([]byte(identityJSON), &entry.Identity)
+	}
+	if title != nil {
+		entry.Title = *title
+	}
+	if seriesTitle != nil {
+		entry.SeriesTitle = *seriesTitle
+	}
+	entry.SeasonNumber = seasonNum
+	entry.EpisodeNumber = episodeNum
+	if entry.SeasonNumber == nil && entry.Identity.Season != nil {
+		entry.SeasonNumber = entry.Identity.Season
+	}
+	if entry.EpisodeNumber == nil && entry.Identity.Episode != nil {
+		entry.EpisodeNumber = entry.Identity.Episode
+	}
+	entry.Year = year
+	if clientName != nil {
+		entry.ClientName = *clientName
+	}
+	if devicePlatform != nil {
+		entry.DevicePlatform = *devicePlatform
+	}
+	entry.PlayedSeconds = playedSeconds
+	if playMethod != nil {
+		entry.PlayMethod = *playMethod
+	}
+	return &entry, nil
+}
+
 func (s *PostgresUserStore) UpdateProgress(ctx context.Context, profileID, mediaItemID string, position, duration float64, thresholds userstore.ProgressThresholds) error {
 	position, completed, skip := userstore.ResolveProgressState(position, duration, thresholds)
 	if skip {
@@ -1409,11 +1462,16 @@ func (s *PostgresUserStore) AddHistory(ctx context.Context, entry userstore.Watc
 		return fmt.Errorf("marshaling watch identity: %w", err)
 	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO user_watch_history (id, user_id, profile_id, media_item_id, watched_at, duration_seconds, completed, source, watch_identity)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		INSERT INTO user_watch_history (
+			id, user_id, profile_id, media_item_id, watched_at, duration_seconds, completed, source, watch_identity,
+			title, series_title, season_number, episode_number, year, client_name, device_platform, played_seconds, play_method
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		entry.ID, s.userID, entry.ProfileID, entry.MediaItemID,
 		watchedAt, entry.DurationSeconds, entry.Completed, entry.Source,
 		string(identityJSON),
+		entry.Title, entry.SeriesTitle, entry.SeasonNumber, entry.EpisodeNumber, entry.Year,
+		entry.ClientName, entry.DevicePlatform, entry.PlayedSeconds, entry.PlayMethod,
 	)
 	if err != nil {
 		return fmt.Errorf("adding history entry: %w", err)
@@ -1456,10 +1514,22 @@ func (s *PostgresUserStore) addVisibleHistory(ctx context.Context, db interface 
 			 AND hhi.profile_id = $3
 			 AND hhi.media_item_id = $4
 		)
-		INSERT INTO user_watch_history (id, user_id, profile_id, media_item_id, watched_at, duration_seconds, completed, source, watch_identity)
-		SELECT $1, $2, $3, $4, watched_at, $6, $7, $8, $9
+		INSERT INTO user_watch_history (
+			id, user_id, profile_id, media_item_id, watched_at, duration_seconds, completed, source, watch_identity,
+			title, series_title, season_number, episode_number, year, client_name, device_platform, played_seconds, play_method
+		)
+		SELECT $1, $2, $3, $4, watched_at, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
 		FROM visible
 		ON CONFLICT (user_id, id) DO UPDATE SET completed = TRUE,
+			title = COALESCE(NULLIF(EXCLUDED.title, ''), user_watch_history.title),
+			series_title = COALESCE(NULLIF(EXCLUDED.series_title, ''), user_watch_history.series_title),
+			season_number = COALESCE(EXCLUDED.season_number, user_watch_history.season_number),
+			episode_number = COALESCE(EXCLUDED.episode_number, user_watch_history.episode_number),
+			year = COALESCE(EXCLUDED.year, user_watch_history.year),
+			client_name = COALESCE(NULLIF(EXCLUDED.client_name, ''), user_watch_history.client_name),
+			device_platform = COALESCE(NULLIF(EXCLUDED.device_platform, ''), user_watch_history.device_platform),
+			played_seconds = COALESCE(EXCLUDED.played_seconds, user_watch_history.played_seconds),
+			play_method = COALESCE(NULLIF(EXCLUDED.play_method, ''), user_watch_history.play_method),
 			-- A play a mark unwatched kept takes the new watch's time, so the
 			-- completion counts as watched.
 			watched_at = CASE WHEN EXISTS (
@@ -1473,6 +1543,8 @@ func (s *PostgresUserStore) addVisibleHistory(ctx context.Context, db interface 
 		RETURNING watched_at`,
 		entry.ID, s.userID, entry.ProfileID, entry.MediaItemID, entry.WatchedAt,
 		entry.DurationSeconds, entry.Completed, entry.Source, string(identityJSON),
+		entry.Title, entry.SeriesTitle, entry.SeasonNumber, entry.EpisodeNumber, entry.Year,
+		entry.ClientName, entry.DevicePlatform, entry.PlayedSeconds, entry.PlayMethod,
 	).Scan(&watchedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entry, userstore.ErrHistoryEntryExists
@@ -1528,8 +1600,11 @@ func (s *PostgresUserStore) AddHistoryIfMissing(ctx context.Context, entry users
               ON hhi.user_id = $2 AND hhi.profile_id = $3 AND hhi.media_item_id = $4
             WHERE hhi.hidden_before IS NULL OR $5::timestamptz > hhi.hidden_before
         )
-        INSERT INTO user_watch_history (id, user_id, profile_id, media_item_id, watched_at, duration_seconds, completed, source, watch_identity)
-        SELECT $1, $2, $3, $4, visible.watched_at, $6, $7, $8, $9
+        INSERT INTO user_watch_history (
+            id, user_id, profile_id, media_item_id, watched_at, duration_seconds, completed, source, watch_identity,
+            title, series_title, season_number, episode_number, year, client_name, device_platform, played_seconds, play_method
+        )
+        SELECT $1, $2, $3, $4, visible.watched_at, $6, $7, $8, $9, $11, $12, $13, $14, $15, $16, $17, $18, $19
         FROM visible
         WHERE NOT EXISTS (
             SELECT 1 FROM user_watch_history h
@@ -1542,7 +1617,9 @@ func (s *PostgresUserStore) AddHistoryIfMissing(ctx context.Context, entry users
               )
         )`,
 		entry.ID, s.userID, entry.ProfileID, entry.MediaItemID, watchedAt, entry.DurationSeconds, entry.Completed, entry.Source, string(identityJSON),
-		watchedAt.Truncate(time.Second))
+		watchedAt.Truncate(time.Second),
+		entry.Title, entry.SeriesTitle, entry.SeasonNumber, entry.EpisodeNumber, entry.Year,
+		entry.ClientName, entry.DevicePlatform, entry.PlayedSeconds, entry.PlayMethod)
 	if err != nil {
 		return false, fmt.Errorf("adding missing history: %w", err)
 	}
@@ -1608,6 +1685,145 @@ func (s *PostgresUserStore) ListHistoryPage(ctx context.Context, profileID strin
 		ORDER BY date_trunc('second', h.watched_at) DESC, h.id DESC
 		LIMIT $%d`, len(args))
 	return s.queryHistoryRows(ctx, query, args...)
+}
+
+const titleHistorySelect = `
+	SELECT h.id, h.profile_id, h.media_item_id, h.watched_at, h.duration_seconds, h.completed, h.source, h.watch_identity::text,
+	       COALESCE(NULLIF(h.title, ''), ep.title, mi.title, ''),
+	       COALESCE(NULLIF(h.series_title, ''), s_mi.title, ''),
+	       COALESCE(h.season_number, ep.season_number, (h.watch_identity->>'season')::int),
+	       COALESCE(h.episode_number, ep.episode_number, (h.watch_identity->>'episode')::int),
+	       COALESCE(h.year, mi.year, s_mi.year),
+	       COALESCE(h.client_name, ''), COALESCE(h.device_platform, ''), h.played_seconds, COALESCE(h.play_method, '')
+	FROM user_watch_history h
+	LEFT JOIN episodes ep ON ep.content_id = h.media_item_id
+	LEFT JOIN media_items mi ON mi.content_id = h.media_item_id
+	LEFT JOIN media_items s_mi ON s_mi.content_id = ep.series_id
+	WHERE h.user_id = $1 AND h.profile_id = $2
+	  AND NOT EXISTS (
+		SELECT 1
+		FROM user_history_hidden_items hhi
+		WHERE hhi.user_id = h.user_id
+		  AND hhi.profile_id = h.profile_id
+		  AND hhi.media_item_id = h.media_item_id
+		  AND h.watched_at <= COALESCE(hhi.removed_before, hhi.hidden_before)
+	  )`
+
+func (s *PostgresUserStore) GetTitleWatchHistory(ctx context.Context, profileID string, mediaType string, tmdbID int, contentID string, title string) ([]userstore.WatchHistoryEntry, error) {
+	tmdbStr := ""
+	if tmdbID > 0 {
+		tmdbStr = strconv.Itoa(tmdbID)
+	}
+
+	args := []any{s.userID, profileID}
+	var conditions []string
+
+	if contentID != "" {
+		args = append(args, contentID)
+		cIdx := len(args)
+		if mediaType == "series" {
+			conditions = append(conditions, fmt.Sprintf(`(
+				h.media_item_id = $%d
+				OR h.media_item_id IN (SELECT content_id FROM episodes WHERE series_id = $%d)
+			)`, cIdx, cIdx))
+		} else if mediaType == "season" {
+			conditions = append(conditions, fmt.Sprintf(`(
+				h.media_item_id = $%d
+				OR h.media_item_id IN (SELECT content_id FROM episodes WHERE season_id = $%d)
+			)`, cIdx, cIdx))
+		} else {
+			conditions = append(conditions, fmt.Sprintf(`h.media_item_id = $%d`, cIdx))
+		}
+	}
+
+	if tmdbStr != "" {
+		args = append(args, tmdbStr)
+		tIdx := len(args)
+		if mediaType == "series" {
+			conditions = append(conditions, fmt.Sprintf(`(
+				h.watch_identity->'series_provider_ids'->>'tmdb' = $%d
+				OR h.watch_identity->'provider_ids'->>'tmdb' = $%d
+				OR h.media_item_id IN (SELECT ep.content_id FROM episodes ep JOIN media_items mi ON mi.content_id = ep.series_id WHERE mi.tmdb_id = $%d)
+			)`, tIdx, tIdx, tIdx))
+		} else {
+			conditions = append(conditions, fmt.Sprintf(`(
+				h.watch_identity->'provider_ids'->>'tmdb' = $%d
+				OR h.media_item_id IN (SELECT content_id FROM media_items WHERE tmdb_id = $%d)
+			)`, tIdx, tIdx))
+		}
+	}
+
+	if title != "" {
+		args = append(args, title)
+		titleIdx := len(args)
+		if mediaType == "series" {
+			conditions = append(conditions, fmt.Sprintf(`(
+				LOWER(h.series_title) = LOWER($%d)
+				OR (h.media_item_id LIKE 'unhosted:%%' AND LOWER(h.title) = LOWER($%d))
+			)`, titleIdx, titleIdx))
+		} else {
+			conditions = append(conditions, fmt.Sprintf(`LOWER(h.title) = LOWER($%d)`, titleIdx))
+		}
+	}
+
+	if len(conditions) == 0 {
+		return nil, nil
+	}
+
+	where := " AND (" + strings.Join(conditions, " OR ") + ")"
+
+	query := titleHistorySelect + where + ` ORDER BY h.watched_at DESC, h.id DESC`
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("getting title watch history: %w", err)
+	}
+	defer rows.Close()
+
+	var results []userstore.WatchHistoryEntry
+	for rows.Next() {
+		entry, err := scanActivityHistoryEntry(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scanning title watch history row: %w", err)
+		}
+		results = append(results, *entry)
+	}
+	return results, rows.Err()
+}
+
+func (s *PostgresUserStore) ListActivityHistory(ctx context.Context, profileID string, after *userstore.HistoryKey, limit int) ([]userstore.WatchHistoryEntry, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	args := []any{s.userID, profileID}
+	query := titleHistorySelect
+	if after != nil {
+		watchedAt, err := time.Parse(time.RFC3339Nano, after.WatchedAt)
+		if err != nil {
+			return nil, fmt.Errorf("parsing activity history key: %w", err)
+		}
+		args = append(args, watchedAt, after.ID)
+		query += fmt.Sprintf(` AND (date_trunc('second', h.watched_at), h.id) < ($%d::timestamptz, $%d)`, len(args)-1, len(args))
+	}
+	args = append(args, limit)
+	query += fmt.Sprintf(`
+		ORDER BY date_trunc('second', h.watched_at) DESC, h.id DESC
+		LIMIT $%d`, len(args))
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing activity history: %w", err)
+	}
+	defer rows.Close()
+
+	var results []userstore.WatchHistoryEntry
+	for rows.Next() {
+		entry, err := scanActivityHistoryEntry(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scanning activity history row: %w", err)
+		}
+		results = append(results, *entry)
+	}
+	return results, rows.Err()
 }
 
 func (s *PostgresUserStore) queryHistoryRows(ctx context.Context, query string, args ...any) ([]userstore.WatchHistoryEntry, error) {

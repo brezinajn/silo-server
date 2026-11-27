@@ -329,6 +329,8 @@ type Dependencies struct {
 	// Accounts answers setup status and the current account
 	// (*handlers.AuthHandler).
 	Accounts AccountService
+	// Activity lists watch history for titles and profiles.
+	Activity ActivityService
 	// Progress lists watch progress (*handlers.ProgressHandler).
 	Progress          ProgressService
 	ProgressBootstrap ProgressBootstrapService

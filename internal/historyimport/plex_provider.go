@@ -97,17 +97,18 @@ var plexSectionMediaTypes = map[string]struct {
 	plexSectionShow:  {mediaType: 4, noun: "episodes"},
 }
 
-// Stages of a Plex server listing: each section's watched pages, then what is
-// only in progress in that section, and last the account watchlist.
+// Stages of a Plex server listing: each section's watched pages, what is
+// only in progress in that section, server playback history sessions, and last the account watchlist.
 const (
-	plexStageWatched   = "watched"
-	plexStageRemainder = "in-progress"
-	plexStageWatchlist = "watchlist"
+	plexStageWatched       = "watched"
+	plexStageRemainder     = "in-progress"
+	plexStageUserHistory   = "user-history"
+	plexStageUserWatchlist = "watchlist"
 )
 
 // Stream reads every section's watched pages, merging each section's held
-// in-progress list into them, then emits what was only in progress. A rewatch
-// appears in both listings and imports as played.
+// in-progress list into them, emits what was only in progress, streams user play history sessions,
+// and finally the account watchlist. A rewatch appears in both listings and imports as played.
 func (p *PlexServerProvider) Stream(ctx context.Context, from *StreamPosition, sink RecordSink) error {
 	sink = markSinkErrors(sink)
 	sections, err := p.fetchLibrarySections(ctx)
@@ -115,8 +116,13 @@ func (p *PlexServerProvider) Stream(ctx context.Context, from *StreamPosition, s
 		return err
 	}
 	series := newPlexSeriesLookup(p.client, p.baseURL, p.token)
-	if from == nil || from.Stage != plexStageWatchlist {
+	if from == nil || (from.Stage != plexStageUserHistory && from.Stage != plexStageUserWatchlist) {
 		if err := p.streamSections(ctx, sections, series, from, sink); err != nil {
+			return err
+		}
+	}
+	if from == nil || from.Stage != plexStageUserWatchlist {
+		if err := p.streamHistory(ctx, series, from, sink); err != nil {
 			return err
 		}
 	}
@@ -212,6 +218,59 @@ func (p *PlexServerProvider) streamWatchedPages(ctx context.Context, key string,
 	})
 }
 
+// streamHistory fetches full session play history for the user from Plex's
+// /status/sessions/history/all endpoint.
+func (p *PlexServerProvider) streamHistory(ctx context.Context, series *plexSeriesLookup, from *StreamPosition, sink RecordSink) error {
+	offset := 0
+	if from != nil && from.Stage == plexStageUserHistory {
+		offset = from.Offset
+	}
+	// Normal user import uses the user's token directly, so accountID is empty ("")
+	return p.client.forEachUserHistoryPage(ctx, p.baseURL, p.token, "", offset, func(rows []PlexHistoryItem, start int) error {
+		records, err := p.normalizeHistoryPage(ctx, rows, series)
+		if err != nil {
+			return err
+		}
+		return sink(RecordBatch{Records: records, Resume: StreamPosition{Stage: plexStageUserHistory, Offset: start}})
+	})
+}
+
+func (p *PlexServerProvider) normalizeHistoryPage(ctx context.Context, rows []PlexHistoryItem, series *plexSeriesLookup) ([]Record, error) {
+	guids := make(map[string]PlexGuids, len(rows))
+	for _, item := range rows {
+		if hasMatchablePlexGuid(item.Guid) {
+			guids[item.RatingKey] = item.Guid
+		}
+	}
+	page := make([]PlexHistoryItem, 0, len(rows))
+	for _, item := range rows {
+		if item.RatingKey == "" {
+			continue
+		}
+		if borrowed, found := guids[item.RatingKey]; found && !hasMatchablePlexGuid(item.Guid) {
+			item.Guid = borrowed
+		}
+		page = append(page, item)
+	}
+
+	seriesKeys := make([]string, 0, len(page))
+	for _, item := range page {
+		if item.Type == KindEpisode {
+			seriesKeys = append(seriesKeys, item.GrandparentRatingKey)
+		}
+	}
+	seriesMeta, err := series.resolve(ctx, seriesKeys)
+	if err != nil {
+		return nil, err
+	}
+
+	records := make([]Record, 0, len(page))
+	for _, item := range page {
+		records = append(records, NormalizePlexHistoryItem(item, seriesMeta[item.GrandparentRatingKey]))
+	}
+	return records, nil
+}
+
 // normalizePage turns one page into records, merging held in-progress state.
 func (p *PlexServerProvider) normalizePage(ctx context.Context, page []PlexItem, held *heldItems[PlexItem], series *plexSeriesLookup) ([]Record, error) {
 	keys := make([]string, 0, len(page))
@@ -255,5 +314,5 @@ func (p *PlexServerProvider) streamWatchlist(ctx context.Context, sink RecordSin
 	for _, item := range items {
 		records = append(records, NormalizePlexWatchlistItem(item))
 	}
-	return sink(RecordBatch{Records: records, Warnings: warnings, Resume: StreamPosition{Stage: plexStageWatchlist}})
+	return sink(RecordBatch{Records: records, Warnings: warnings, Resume: StreamPosition{Stage: plexStageUserWatchlist}})
 }

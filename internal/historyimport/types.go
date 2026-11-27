@@ -228,6 +228,10 @@ type Record struct {
 	// ties the episode to the source's Continue Watching row.
 	SourceSeriesID string
 	UpdatedAt      time.Time
+	ClientName     string
+	DevicePlatform string
+	PlayMethod     string
+	PlayedSeconds  *float64
 }
 
 // ContinueWatchingRow is the shows a source's own Continue Watching row lists.

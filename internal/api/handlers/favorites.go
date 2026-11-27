@@ -579,6 +579,24 @@ func (h *PersonalDataHandler) AddToWatchlist(ctx context.Context, viewer Persona
 	return nil
 }
 
+// GetTitleWatchHistory fetches watch history entries for a specific title (movie or series).
+func (h *PersonalDataHandler) GetTitleWatchHistory(ctx context.Context, userID int, profileID string, mediaType string, tmdbID int, contentID string, title string) ([]userstore.WatchHistoryEntry, error) {
+	store, err := h.storeProvider.ForUser(ctx, userID)
+	if err != nil {
+		return nil, apiError(http.StatusInternalServerError, "internal_error", "Failed to access user store")
+	}
+	return store.GetTitleWatchHistory(ctx, profileID, mediaType, tmdbID, contentID, title)
+}
+
+// ListActivityHistory lists profile watch history entries with pagination.
+func (h *PersonalDataHandler) ListActivityHistory(ctx context.Context, userID int, profileID string, after *userstore.HistoryKey, limit int) ([]userstore.WatchHistoryEntry, error) {
+	store, err := h.storeProvider.ForUser(ctx, userID)
+	if err != nil {
+		return nil, apiError(http.StatusInternalServerError, "internal_error", "Failed to access user store")
+	}
+	return store.ListActivityHistory(ctx, profileID, after, limit)
+}
+
 // RemoveFromWatchlist removes an item from the profile's watchlist.
 // Removing an item that is not on it succeeds and notifies nobody, so a
 // retried remove converges and repeats no side effect. No access check

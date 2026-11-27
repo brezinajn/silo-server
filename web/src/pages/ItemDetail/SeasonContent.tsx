@@ -20,6 +20,7 @@ import { useDetailWatchTogether } from "@/pages/watchtogether/DetailWatchTogethe
 import MetadataBadges from "./components/MetadataBadges";
 import WatchedActionBar from "./components/WatchedActionBar";
 import DetailBreadcrumb from "./components/DetailBreadcrumb";
+import { WatchHistoryTable } from "@/components/WatchHistoryTable";
 import SeasonEpisodeGrid from "./components/SeasonEpisodeGrid";
 import { seasonDisplayName, type EpisodeNavigationState } from "./itemDetailLayout";
 import { canCurateMetadata as canCurateMetadataForUser } from "@/lib/permissions";
@@ -238,6 +239,8 @@ export default function SeasonContent({
         </div>
       </div>
       <div className="page-shell detail-supporting-content space-y-10 py-8 sm:py-10">
+        <WatchHistoryTable contentId={item.content_id} mediaType="season" />
+
         {item.cast && item.cast.length > 0 && (
           <div>
             <h2 className="mb-4 text-xl font-semibold tracking-tight">
